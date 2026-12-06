@@ -95,6 +95,75 @@ function DashboardShell() {
   const stripeStatus = searchParams?.get('stripe');
   const stripeKind = searchParams?.get('kind');
   const sessionId = searchParams?.get('session_id');
+  const paymobStatus = searchParams?.get('paymob');
+
+  useEffect(() => {
+    if (!paymobStatus || !user?.uid || typeof window === 'undefined') return;
+
+    if (paymobStatus === 'success') {
+      alert(lang === 'ar'
+        ? 'تم الدفع عبر Paymob وتفعيل الاشتراك بنجاح! شكراً لك.'
+        : 'Your Paymob payment succeeded and your subscription is now active! Thank you.'
+      );
+      window.location.href = '/dashboard';
+      return;
+    }
+
+    if (paymobStatus === 'pending') {
+      alert(lang === 'ar'
+        ? 'عملية الدفع عبر Paymob قيد التأكيد. سيتم تفعيل اشتراكك فور وصول التأكيد.'
+        : 'Your Paymob payment is pending confirmation. Your subscription will activate once confirmed.'
+      );
+      window.location.href = '/dashboard';
+      return;
+    }
+
+    if (paymobStatus === 'failed') {
+      const reason = searchParams?.get('reason') || '';
+      alert(lang === 'ar'
+        ? `لم تكتمل عملية الدفع عبر Paymob${reason ? `: ${reason}` : '.'}`
+        : `Paymob payment was not completed${reason ? `: ${reason}` : '.'}`
+      );
+      window.location.href = '/dashboard';
+      return;
+    }
+
+    if (paymobStatus === 'return') {
+      setVerifyingStripe(true);
+      const qs = window.location.search || '';
+      fetch(`/api/paymob/verify${qs}`)
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (data.pending) {
+            alert(lang === 'ar'
+              ? 'عملية الدفع عبر Paymob قيد المراجعة والتأكيد. سيتم تفعيل اشتراكك فور وصول التأكيد.'
+              : 'Your Paymob payment is pending confirmation. Your subscription will activate once confirmed.'
+            );
+            window.location.href = '/dashboard';
+            return;
+          }
+          if (!res.ok || !data.success) {
+            throw new Error(data.error || 'Paymob payment was not completed');
+          }
+          alert(lang === 'ar'
+            ? 'تم الدفع عبر Paymob وتفعيل الاشتراك بنجاح! شكراً لك.'
+            : 'Your Paymob payment succeeded and your subscription is now active! Thank you.'
+          );
+          window.location.href = '/dashboard';
+        })
+        .catch((err) => {
+          console.error('[Dashboard Paymob Verify Error]', err);
+          alert(lang === 'ar'
+            ? `لم تكتمل عملية الدفع عبر Paymob: ${err.message}`
+            : `Paymob payment failed: ${err.message}`
+          );
+          window.location.href = '/dashboard';
+        })
+        .finally(() => {
+          setVerifyingStripe(false);
+        });
+    }
+  }, [paymobStatus, searchParams, user?.uid, lang]);
 
   useEffect(() => {
     if (stripeStatus === 'success' && sessionId && user?.uid) {

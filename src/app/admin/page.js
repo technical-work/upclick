@@ -2903,7 +2903,7 @@ const AdminDashboard = () => {
                           <div style={{ fontSize: '11px', color: 'var(--text3)', marginTop: '2px' }}>{pay.userEmail}</div>
                         </td>
                         <td style={{ padding: '12px 20px', fontSize: '12px', fontWeight: '600', color: 'var(--text2)', textTransform: 'capitalize' }}>
-                          {pay.paymentMethod === 'stripe' ? 'Stripe 💳' : pay.paymentMethod === 'instapay' ? 'Instapay ⚡' : 'Vodafone Cash 📱'}
+                          {pay.paymentMethod === 'paymob' ? 'Paymob 🇪🇬' : pay.paymentMethod === 'stripe' ? 'Stripe 💳' : pay.paymentMethod === 'instapay' ? 'Instapay ⚡' : pay.paymentMethod === 'paypal' ? 'PayPal 🌐' : 'Vodafone Cash 📱'}
                         </td>
                         <td style={{ padding: '12px 20px', fontSize: '13px', fontWeight: '800', color: 'var(--text)', fontFamily: 'var(--mono)' }}>
                           {pay.amount} {pay.currency}
@@ -2934,7 +2934,7 @@ const AdminDashboard = () => {
                             </button>
                           ) : (
                             <span style={{ fontSize: '11px', color: 'var(--text3)' }}>
-                              {pay.paymentMethod === 'stripe' ? (isRTL ? 'دفع إلكتروني' : 'Online Payment') : '—'}
+                              {(pay.paymentMethod === 'stripe' || pay.paymentMethod === 'paymob') ? (isRTL ? 'دفع إلكتروني' : 'Online Payment') : '—'}
                             </span>
                           )}
                         </td>
@@ -4495,7 +4495,7 @@ const AdminDashboard = () => {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ color: 'var(--text3)' }}>{isRTL ? 'طريقة التحويل:' : 'Method:'}</span>
                 <span style={{ fontWeight: '600', color: 'var(--text2)' }}>
-                  {paymentToReject.paymentMethod === 'instapay' ? 'Instapay ⚡' : 'Vodafone Cash 📱'}
+                  {paymentToReject.paymentMethod === 'paymob' ? 'Paymob 🇪🇬' : paymentToReject.paymentMethod === 'instapay' ? 'Instapay ⚡' : paymentToReject.paymentMethod === 'paypal' ? 'PayPal 🌐' : 'Vodafone Cash 📱'}
                 </span>
               </div>
               {paymentToReject.receiptUrl && (
