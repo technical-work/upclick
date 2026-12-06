@@ -95,6 +95,17 @@ service cloud.firestore {
       allow write: if request.auth != null && isAdmin();
     }
 
+    // Server-only payment secrets, Paymob orders, and webhook idempotency locks
+    match /payment_secrets/{docId} {
+      allow read, write: if false;
+    }
+    match /paymob_orders/{orderId} {
+      allow read, write: if false;
+    }
+    match /processed_webhooks/{docId} {
+      allow read, write: if false;
+    }
+
     // Payments Collection (subscription receipts)
     match /payments/{paymentId} {
       allow create: if request.auth != null; // Authenticated users can upload receipts

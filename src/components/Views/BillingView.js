@@ -7,6 +7,7 @@ import { db, libStorage } from '../../lib/firebase';
 import { collection, query, where, onSnapshot, addDoc, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import StripePaymentButton from '../Stripe/StripePaymentButton';
+import PaymobPaymentButton from '../Paymob/PaymobPaymentButton';
 
 export default function BillingView() {
   const { lang, L, t, tenantConfig, showToast } = useBusiness();
@@ -110,7 +111,7 @@ export default function BillingView() {
     setSubmitted(false);
     setError('');
     setFile(null);
-    if (!selectedMethod && activeMethods.length > 0) {
+    if (activeMethods.length > 0 && (!selectedMethod || !activeMethods.includes(selectedMethod))) {
       setSelectedMethod(activeMethods[0]);
     }
   };
@@ -314,15 +315,23 @@ export default function BillingView() {
       : `You are already on the highest tier (Pro) plan. Your usage is fully covered!`;
   }
 
-  // Payment Methods from settings
+  // Payment Methods from settings (prioritize Paymob Card & Wallet when enabled)
   const paymentMethods = tenantConfig?.paymentMethods || {};
-  const activeMethods = Object.keys(paymentMethods).filter(k => paymentMethods[k]?.enabled);
+  const activeMethods = [];
+  if (paymentMethods.paymob?.enabled) {
+    if (paymentMethods.paymob.cardEnabled !== false) activeMethods.push('paymob_card');
+    if (paymentMethods.paymob.walletEnabled !== false) activeMethods.push('paymob_wallet');
+  }
+  if (paymentMethods.stripe?.enabled) activeMethods.push('stripe');
+  if (paymentMethods.instapay?.enabled) activeMethods.push('instapay');
+  if (paymentMethods.vodafoneCash?.enabled) activeMethods.push('vodafoneCash');
+  if (paymentMethods.paypal?.enabled) activeMethods.push('paypal');
 
   useEffect(() => {
-    if (activeMethods.length > 0 && !selectedMethod) {
+    if (activeMethods.length > 0 && (!selectedMethod || !activeMethods.includes(selectedMethod))) {
       setSelectedMethod(activeMethods[0]);
     }
-  }, [activeMethods, selectedMethod]);
+  }, [activeMethods.join(','), selectedMethod]);
 
   const handleFileChange = (e) => {
     const selectedFile = e.target.files?.[0];
@@ -610,7 +619,7 @@ export default function BillingView() {
                     )}
 
                     <button
-                      onClick={() => handleOpenPaymentModal({ planName: planStarterName, amount: planStarterPrice, currency: planStarterConfig.currency || currencySymbol, planDuration: 'monthly', creditsToAdd: planStarterCredits })}
+                      onClick={() => handleOpenPaymentModal({ planId: 'starter', planName: planStarterName, amount: planStarterPrice, currency: planStarterConfig.currency || currencySymbol, planDuration: 'monthly', creditsToAdd: planStarterCredits })}
                       disabled={currentPlanName.toLowerCase().includes('starter') && !isPlanExpired}
                       className="btn btn-prime"
                       style={{ padding: '8px 12px', fontSize: '12px', fontWeight: '700', borderRadius: '8px', width: '100%', marginTop: 'auto' }}
@@ -649,7 +658,7 @@ export default function BillingView() {
                     )}
 
                     <button
-                      onClick={() => handleOpenPaymentModal({ planName: planGrowthName, amount: planGrowthPrice, currency: planGrowthConfig.currency || currencySymbol, planDuration: 'monthly', creditsToAdd: planGrowthCredits })}
+                      onClick={() => handleOpenPaymentModal({ planId: 'growth', planName: planGrowthName, amount: planGrowthPrice, currency: planGrowthConfig.currency || currencySymbol, planDuration: 'monthly', creditsToAdd: planGrowthCredits })}
                       disabled={currentPlanName.toLowerCase().includes('growth') && !isPlanExpired}
                       className="btn btn-prime"
                       style={{ padding: '8px 12px', fontSize: '12px', fontWeight: '700', borderRadius: '8px', width: '100%', marginTop: 'auto' }}
@@ -688,7 +697,7 @@ export default function BillingView() {
                     )}
 
                     <button
-                      onClick={() => handleOpenPaymentModal({ planName: planProName, amount: planProPrice, currency: planProConfig.currency || currencySymbol, planDuration: 'monthly', creditsToAdd: planProCredits })}
+                      onClick={() => handleOpenPaymentModal({ planId: 'pro', planName: planProName, amount: planProPrice, currency: planProConfig.currency || currencySymbol, planDuration: 'monthly', creditsToAdd: planProCredits })}
                       disabled={currentPlanName.toLowerCase().includes('pro') && !isPlanExpired}
                       className="btn btn-prime"
                       style={{ padding: '8px 12px', fontSize: '12px', fontWeight: '700', borderRadius: '8px', width: '100%', marginTop: 'auto' }}
@@ -901,13 +910,22 @@ export default function BillingView() {
               <div style={{ background: 'var(--surface2)', padding: '14px', borderRadius: '10px', border: '1px solid var(--brd)', fontSize: '13px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--t3)' }}>
                   <span>💳</span>
-                  <span>{L('No card on file – payments via Stripe checkout', 'لا توجد بطاقة محفوظة – الدفع عبر بوابة Stripe')}</span>
+                  <span>
+                    {paymentMethods.paymob?.enabled
+                      ? L('Secure payments via Paymob Egypt (Visa / Mastercard / Meeza & Mobile Wallets)', 'دفع إلكتروني آمن عبر Paymob مصر (بطاقات بنكية ومحافظ إلكترونية)')
+                      : L('No card on file – payments via Stripe checkout', 'لا توجد بطاقة محفوظة – الدفع عبر بوابة Stripe')}
+                  </span>
                 </div>
                 <p style={{ fontSize: '11px', color: 'var(--t3)', marginTop: '8px', lineHeight: '1.5' }}>
-                  {L(
-                    'Your card details are securely managed by Stripe. You will be prompted to enter payment details when purchasing a plan or recharging credits.',
-                    'يتم إدارة بيانات بطاقتك بشكل آمن عبر Stripe. سيُطلب منك إدخال بيانات الدفع عند شراء باقة أو شحن رصيد.'
-                  )}
+                  {paymentMethods.paymob?.enabled
+                    ? L(
+                        'Card and mobile wallet payments are processed securely through Paymob Unified Checkout. You will be redirected to Paymob to complete payment.',
+                        'تتم معالجة مدفوعات البطاقات والمحافظ الإلكترونية بأمان عبر بوابة Paymob Unified Checkout. سيتم توجيهك إلى Paymob لإتمام الدفع.'
+                      )
+                    : L(
+                        'Your card details are securely managed by Stripe. You will be prompted to enter payment details when purchasing a plan or recharging credits.',
+                        'يتم إدارة بيانات بطاقتك بشكل آمن عبر Stripe. سيُطلب منك إدخال بيانات الدفع عند شراء باقة أو شحن رصيد.'
+                      )}
                 </p>
               </div>
             </div>
@@ -1050,7 +1068,9 @@ export default function BillingView() {
                       const isActive = selectedMethod === method;
                       let label = '';
                       let icon = '';
-                      if (method === 'stripe') { label = L('Credit Card', 'بطاقة ائتمان'); icon = '💳'; }
+                      if (method === 'paymob_card') { label = L('Paymob Card', 'بطاقة بنكية (Paymob)'); icon = '💳'; }
+                      if (method === 'paymob_wallet') { label = L('Mobile Wallet', 'محفظة إلكترونية (Paymob)'); icon = '📲'; }
+                      if (method === 'stripe') { label = L('Stripe Card', 'بطاقة دولية (Stripe)'); icon = '🌍'; }
                       if (method === 'instapay') { label = L('Instapay', 'انستاباي'); icon = '⚡'; }
                       if (method === 'vodafoneCash') { label = L('Vodafone Cash', 'فودافون كاش'); icon = '📱'; }
                       if (method === 'paypal') { label = L('PayPal', 'بايبال'); icon = '🌐'; }
@@ -1080,6 +1100,44 @@ export default function BillingView() {
                   </div>
                 </div>
 
+                {(selectedMethod === 'paymob_card' || selectedMethod === 'paymob_wallet') && (
+                  <div style={{ marginTop: '10px' }}>
+                    <div style={{ fontSize: '12px', color: 'var(--t2)', marginBottom: '10px', textAlign: 'center', lineHeight: '1.5' }}>
+                      {selectedMethod === 'paymob_wallet'
+                        ? L(
+                            'Pay instantly with Vodafone Cash, Orange Cash, Etisalat Cash, or WE Pay via Paymob Unified Checkout.',
+                            'ادفع فوراً بمحفظة فودافون كاش أو أورانج أو اتصالات أو WE عبر بوابة Paymob الآمنة.'
+                          )
+                        : L(
+                            'Pay securely with Visa, Mastercard, or Meeza via Paymob Unified Checkout.',
+                            'ادفع بأمان ببطاقة فيزا أو ماستركارد أو ميزة عبر بوابة Paymob الآمنة.'
+                          )}
+                    </div>
+                    <PaymobPaymentButton
+                      planId={selectedPackage.planId || ''}
+                      planName={selectedPackage.planName}
+                      planDuration={selectedPackage.planDuration}
+                      amount={selectedPackage.amount}
+                      currency="EGP"
+                      creditsToAdd={selectedPackage.creditsToAdd}
+                      paymentType={selectedMethod === 'paymob_wallet' ? 'wallet' : 'card'}
+                      userId={currentUser?.uid || ''}
+                      customer={{
+                        fullName: userData?.name || currentUser?.displayName || '',
+                        email: currentUser?.email || userData?.email || '',
+                        phone: userData?.phoneNumber || ''
+                      }}
+                      source="billing"
+                      buttonText={
+                        selectedMethod === 'paymob_wallet'
+                          ? (isRTL ? 'الدفع بالمحفظة الإلكترونية عبر Paymob' : 'Pay with Mobile Wallet via Paymob')
+                          : (isRTL ? 'الدفع بالبطاقة البنكية عبر Paymob' : 'Pay with Card via Paymob')
+                      }
+                      style={{ padding: '12px', fontSize: '13px', borderRadius: '8px', width: '100%', fontWeight: 'bold' }}
+                    />
+                  </div>
+                )}
+
                 {selectedMethod === 'stripe' && (
                   <div style={{ marginTop: '10px' }}>
                     <StripePaymentButton
@@ -1096,7 +1154,7 @@ export default function BillingView() {
                   </div>
                 )}
 
-                {selectedMethod !== 'stripe' && selectedMethod !== '' && (
+                {selectedMethod !== 'stripe' && selectedMethod !== 'paymob_card' && selectedMethod !== 'paymob_wallet' && selectedMethod !== '' && (
                   <form onSubmit={(e) => {
                     e.preventDefault();
                     handleSubmitManual(e).then(() => {

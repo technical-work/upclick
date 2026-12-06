@@ -15,6 +15,8 @@ import {
   Building2,
   ArrowRight
 } from 'lucide-react';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import { UPKLICK_CONTACT_INFO } from './LegalPageContent';
 
 const DEFAULT_PLANS = [
@@ -100,10 +102,12 @@ const DEFAULT_PLANS = [
 export default function CheckoutPageContent() {
   const searchParams = useSearchParams();
   const planParam = (searchParams?.get('plan') || 'pro').toLowerCase();
+  const paymobReturnStatus = searchParams?.get('paymob') || '';
 
   const [lang, setLang] = useState('ar');
   const isAr = lang === 'ar';
 
+  const [plans, setPlans] = useState(DEFAULT_PLANS);
   const [selectedPlanId, setSelectedPlanId] = useState(
     DEFAULT_PLANS.some((p) => p.id === planParam) ? planParam : 'pro'
   );
@@ -116,19 +120,164 @@ export default function CheckoutPageContent() {
   const [agreedPolicies, setAgreedPolicies] = useState(true);
   const [orderSubmitted, setOrderSubmitted] = useState(false);
   const [orderRef, setOrderRef] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
+  const [paymobResult, setPaymobResult] = useState(null);
+  const [verifyingReturn, setVerifyingReturn] = useState(false);
+
+  // Sync live plan prices from tenants/global
+  useEffect(() => {
+    getDoc(doc(db, 'tenants', 'global'))
+      .then((snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data() || {};
+        setPlans((prev) =>
+          prev.map((p) => {
+            if (p.id === 'starter') {
+              const price = Number(d?.planStarterConfig?.price ?? d?.planStarterPrice ?? p.priceEgp);
+              return { ...p, priceEgp: price > 0 ? price : p.priceEgp };
+            }
+            if (p.id === 'growth') {
+              const price = Number(d?.planGrowthConfig?.price ?? d?.planGrowthPrice ?? p.priceEgp);
+              return { ...p, priceEgp: price > 0 ? price : p.priceEgp };
+            }
+            if (p.id === 'pro') {
+              const price = Number(d?.planProConfig?.price ?? d?.planProPrice ?? p.priceEgp);
+              return { ...p, priceEgp: price > 0 ? price : p.priceEgp };
+            }
+            return p;
+          })
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  // Verify Paymob redirect return on /checkout?paymob=return&...
+  useEffect(() => {
+    if (!paymobReturnStatus || typeof window === 'undefined') return;
+    if (paymobReturnStatus === 'return') {
+      setVerifyingReturn(true);
+      const qs = window.location.search || '';
+      fetch(`/api/paymob/verify${qs}`)
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (data.pending) {
+            setPaymobResult({
+              status: 'pending',
+              orderRef: data.orderRef || searchParams?.get('order_ref') || '',
+              transactionId: data.transactionId || searchParams?.get('id') || '',
+              message: data.message || ''
+            });
+            return;
+          }
+          if (!res.ok || !data.success) {
+            setPaymobResult({
+              status: 'failed',
+              orderRef: data.orderRef || searchParams?.get('order_ref') || '',
+              transactionId: data.transactionId || searchParams?.get('id') || '',
+              message: data.error || 'Payment was declined or cancelled.'
+            });
+            return;
+          }
+          setPaymobResult({
+            status: 'success',
+            orderRef: data.orderRef || searchParams?.get('order_ref') || '',
+            transactionId: data.transactionId || searchParams?.get('id') || '',
+            planName: data.planName || '',
+            amount: data.amount || 0,
+            currency: data.currency || 'EGP'
+          });
+        })
+        .catch((err) => {
+          setPaymobResult({
+            status: 'failed',
+            orderRef: searchParams?.get('order_ref') || '',
+            message: err.message || 'Verification failed'
+          });
+        })
+        .finally(() => setVerifyingReturn(false));
+    } else if (paymobReturnStatus === 'success') {
+      setPaymobResult({
+        status: 'success',
+        orderRef: searchParams?.get('order_ref') || '',
+        transactionId: searchParams?.get('tx_id') || ''
+      });
+    } else if (paymobReturnStatus === 'pending') {
+      setPaymobResult({
+        status: 'pending',
+        orderRef: searchParams?.get('order_ref') || '',
+        transactionId: searchParams?.get('tx_id') || ''
+      });
+    } else if (paymobReturnStatus === 'failed') {
+      setPaymobResult({
+        status: 'failed',
+        orderRef: searchParams?.get('order_ref') || '',
+        message: searchParams?.get('reason') || 'Payment declined or cancelled'
+      });
+    }
+  }, [paymobReturnStatus, searchParams]);
 
   useEffect(() => {
-    if (planParam && DEFAULT_PLANS.some((p) => p.id === planParam)) {
+    if (planParam && plans.some((p) => p.id === planParam)) {
       setSelectedPlanId(planParam);
     }
-  }, [planParam]);
+  }, [planParam, plans]);
 
   const selectedPlan =
-    DEFAULT_PLANS.find((p) => p.id === selectedPlanId) || DEFAULT_PLANS[2];
+    plans.find((p) => p.id === selectedPlanId) || plans[2];
 
-  const handleCheckoutSubmit = (e) => {
+  const handleCheckoutSubmit = async (e) => {
     e.preventDefault();
     if (!agreedPolicies) return;
+    setCheckoutError('');
+
+    // Real Paymob Flash Intention API Checkout for Card (6069337) & Mobile Wallet (6079046)
+    if (paymentMethod === 'paymob_card' || paymentMethod === 'paymob_wallet') {
+      setSubmitting(true);
+      try {
+        const res = await fetch('/api/paymob/intention', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planId: selectedPlan.id,
+            planName: selectedPlan.nameEn,
+            planDuration: 'monthly',
+            amount: selectedPlan.priceEgp,
+            currency: 'EGP',
+            paymentType: paymentMethod === 'paymob_wallet' ? 'wallet' : 'card',
+            source: 'checkout',
+            customer: {
+              fullName: fullName.trim(),
+              email: email.trim(),
+              phone: phone.trim(),
+              city: city.trim(),
+              address: address.trim()
+            }
+          })
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.checkoutUrl) {
+          throw new Error(
+            data?.error ||
+              (isAr
+                ? 'تعذر بدء جلسة الدفع عبر Paymob. يرجى المحاولة مرة أخرى.'
+                : 'Could not start Paymob checkout session. Please try again.')
+          );
+        }
+
+        // Redirect directly to Paymob Unified Checkout
+        window.location.href = data.checkoutUrl;
+        return;
+      } catch (err) {
+        console.error('[Checkout Paymob Error]', err);
+        setCheckoutError(err.message || 'Payment gateway error');
+        setSubmitting(false);
+        return;
+      }
+    }
+
+    // InstaPay manual handoff
     const generatedRef = `UPK-${Date.now().toString(36).toUpperCase()}`;
     setOrderRef(generatedRef);
     setOrderSubmitted(true);
@@ -230,6 +379,96 @@ export default function CheckoutPageContent() {
 
       {/* Main Checkout Layout */}
       <main style={{ maxWidth: 1180, margin: '0 auto', padding: '40px 20px 80px' }}>
+        {/* Paymob Return Verification Banner */}
+        {verifyingReturn && (
+          <div
+            style={{
+              background: 'rgba(108, 53, 255, 0.14)',
+              border: '1px solid rgba(108, 53, 255, 0.4)',
+              borderRadius: 16,
+              padding: '20px 24px',
+              marginBottom: 24,
+              fontWeight: 700
+            }}
+          >
+            ⏳ {isAr ? 'جاري التحقق من حالة الدفع عبر Paymob...' : 'Verifying your Paymob payment...'}
+          </div>
+        )}
+
+        {paymobResult && (
+          <div
+            style={{
+              background:
+                paymobResult.status === 'success'
+                  ? 'rgba(0, 217, 139, 0.12)'
+                  : paymobResult.status === 'pending'
+                    ? 'rgba(245, 158, 11, 0.12)'
+                    : 'rgba(239, 68, 68, 0.12)',
+              border:
+                paymobResult.status === 'success'
+                  ? '1px solid rgba(0, 217, 139, 0.45)'
+                  : paymobResult.status === 'pending'
+                    ? '1px solid rgba(245, 158, 11, 0.45)'
+                    : '1px solid rgba(239, 68, 68, 0.45)',
+              borderRadius: 18,
+              padding: '22px 26px',
+              marginBottom: 28
+            }}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: 19, color: '#fff' }}>
+              {paymobResult.status === 'success'
+                ? isAr
+                  ? '✅ تم الدفع عبر Paymob بنجاح!'
+                  : '✅ Paymob Payment Confirmed!'
+                : paymobResult.status === 'pending'
+                  ? isAr
+                    ? '⏳ عملية الدفع قيد التأكيد عبر Paymob'
+                    : '⏳ Paymob Payment Pending Confirmation'
+                  : isAr
+                    ? '❌ لم تكتمل عملية الدفع عبر Paymob'
+                    : '❌ Paymob Payment Failed or Cancelled'}
+            </h3>
+            <p style={{ margin: '0 0 12px', color: '#d0d0e8', fontSize: 14 }}>
+              {paymobResult.orderRef ? `${isAr ? 'رقم الطلب' : 'Order Ref'}: ${paymobResult.orderRef}  ` : ''}
+              {paymobResult.transactionId ? `· ${isAr ? 'رقم العملية' : 'Transaction ID'}: ${paymobResult.transactionId}` : ''}
+              {paymobResult.message ? ` — ${paymobResult.message}` : ''}
+            </p>
+            {paymobResult.status === 'success' && (
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <a
+                  href="/dashboard"
+                  style={{
+                    background: 'linear-gradient(135deg, #00d98b, #059669)',
+                    color: '#fff',
+                    textDecoration: 'none',
+                    padding: '10px 20px',
+                    borderRadius: 12,
+                    fontWeight: 800,
+                    fontSize: 14
+                  }}
+                >
+                  {isAr ? 'الانتقال إلى لوحة التحكم ←' : 'Go to Dashboard →'}
+                </a>
+                <a
+                  href="/register"
+                  style={{
+                    background: '#181825',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    color: '#fff',
+                    textDecoration: 'none',
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    fontWeight: 700,
+                    fontSize: 14
+                  }}
+                >
+                  {isAr ? 'إنشاء حسابك بنفس الإيميل' : 'Create Account with Same Email'}
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+
         <div style={{ marginBottom: 32 }}>
           <div
             style={{
@@ -271,7 +510,7 @@ export default function CheckoutPageContent() {
               gap: 16
             }}
           >
-            {DEFAULT_PLANS.map((plan) => {
+            {plans.map((plan) => {
               const active = plan.id === selectedPlanId;
               return (
                 <div
@@ -640,8 +879,25 @@ export default function CheckoutPageContent() {
                   </span>
                 </label>
 
+                {checkoutError && (
+                  <div
+                    style={{
+                      background: 'rgba(239, 68, 68, 0.12)',
+                      border: '1px solid rgba(239, 68, 68, 0.45)',
+                      color: '#fca5a5',
+                      borderRadius: 12,
+                      padding: '12px 14px',
+                      fontSize: 13.5,
+                      fontWeight: 600
+                    }}
+                  >
+                    ⚠️ {checkoutError}
+                  </div>
+                )}
+
                 <button
                   type="submit"
+                  disabled={submitting}
                   style={{
                     background: 'linear-gradient(135deg, #FF6B35, #ff4500)',
                     color: '#fff',
@@ -650,13 +906,18 @@ export default function CheckoutPageContent() {
                     padding: '15px 24px',
                     fontSize: 16,
                     fontWeight: 900,
-                    cursor: 'pointer',
+                    cursor: submitting ? 'not-allowed' : 'pointer',
+                    opacity: submitting ? 0.75 : 1,
                     boxShadow: '0 10px 30px rgba(255, 107, 53, 0.35)'
                   }}
                 >
-                  {isAr
-                    ? `تأكيد الطلب والدفع الآن (${selectedPlan.priceEgp} EGP)`
-                    : `Complete Secure Payment (${selectedPlan.priceEgp} EGP)`}
+                  {submitting
+                    ? isAr
+                      ? 'جاري التحويل إلى بوابة Paymob الآمنة...'
+                      : 'Redirecting to Paymob Unified Checkout...'
+                    : isAr
+                      ? `تأكيد الطلب والدفع الآن (${selectedPlan.priceEgp} EGP)`
+                      : `Complete Secure Payment (${selectedPlan.priceEgp} EGP)`}
                 </button>
               </form>
             )}
