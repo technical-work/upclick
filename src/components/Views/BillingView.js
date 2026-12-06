@@ -510,6 +510,66 @@ export default function BillingView() {
         .card-row:last-child {
           border-bottom: none;
         }
+        .pay-modal-overlay {
+          position: fixed;
+          inset: 0;
+          background: rgba(0, 0, 0, 0.72);
+          backdrop-filter: blur(4px);
+          z-index: 9999;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          box-sizing: border-box;
+        }
+        .pay-modal-card {
+          width: 100%;
+          max-width: 540px;
+          max-height: 92vh;
+          overflow-y: auto;
+          position: relative;
+          box-sizing: border-box;
+          padding: 22px;
+        }
+        .pay-methods-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px;
+          width: 100%;
+        }
+        .pay-methods-grid.single {
+          grid-template-columns: 1fr;
+        }
+        .pay-method-tile {
+          width: 100%;
+          min-width: 0;
+          min-height: 82px;
+          height: auto !important;
+          padding: 12px 10px !important;
+          border-radius: 12px !important;
+          display: flex !important;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+          text-align: center;
+          white-space: normal !important;
+          word-break: break-word;
+          overflow-wrap: break-word;
+          line-height: 1.35;
+          box-sizing: border-box;
+        }
+        .pay-method-title {
+          font-size: 13px;
+          font-weight: 700;
+          line-height: 1.3;
+        }
+        .pay-method-sub {
+          font-size: 10.5px;
+          opacity: 0.78;
+          font-weight: 500;
+          line-height: 1.2;
+        }
         @media (max-width: 1024px) {
           .billing-grid {
             grid-template-columns: 1fr;
@@ -529,6 +589,30 @@ export default function BillingView() {
           .billing-nav button {
             flex: 1 1 100%;
             text-align: center;
+          }
+        }
+        @media (max-width: 480px) {
+          .pay-modal-overlay {
+            padding: 10px;
+          }
+          .pay-modal-card {
+            padding: 16px;
+            max-height: 94vh;
+          }
+          .pay-methods-grid {
+            gap: 8px;
+          }
+          .pay-method-tile {
+            min-height: 74px;
+            padding: 10px 8px !important;
+          }
+          .pay-method-title {
+            font-size: 12px;
+          }
+        }
+        @media (max-width: 340px) {
+          .pay-methods-grid {
+            grid-template-columns: 1fr;
           }
         }
       `}</style>
@@ -1030,26 +1114,51 @@ export default function BillingView() {
 
       {/* Payment Modal */}
       {paymentModalOpen && selectedPackage && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-          <div className="card" style={{ width: '100%', maxWidth: '500px', maxHeight: '90vh', overflowY: 'auto', position: 'relative' }}>
+        <div
+          className="pay-modal-overlay"
+          onClick={() => setPaymentModalOpen(false)}
+        >
+          <div
+            className="card pay-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
+              type="button"
               onClick={() => setPaymentModalOpen(false)}
-              style={{ position: 'absolute', top: '15px', right: isRTL ? 'auto' : '15px', left: isRTL ? '15px' : 'auto', background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: 'var(--t2)' }}
+              aria-label="Close"
+              style={{
+                position: 'absolute',
+                top: '14px',
+                right: isRTL ? 'auto' : '14px',
+                left: isRTL ? '14px' : 'auto',
+                background: 'rgba(255,255,255,0.06)',
+                border: '1px solid var(--brd)',
+                borderRadius: '8px',
+                width: '30px',
+                height: '30px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '18px',
+                lineHeight: 1,
+                cursor: 'pointer',
+                color: 'var(--t2)'
+              }}
             >
               ×
             </button>
-            <div className="sec-hd" style={{ marginBottom: '15px' }}>
+            <div className="sec-hd" style={{ marginBottom: '14px', paddingInlineEnd: '36px' }}>
               <div className="sec-title">💳 {L('Complete Your Payment', 'إتمام عملية الدفع')}</div>
             </div>
 
-            <div style={{ background: 'var(--surface2)', padding: '15px', borderRadius: '10px', marginBottom: '20px', border: '1px solid var(--brd)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
+            <div style={{ background: 'var(--surface2)', padding: '14px 16px', borderRadius: '12px', marginBottom: '18px', border: '1px solid var(--brd)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
                 <span style={{ color: 'var(--t2)', fontSize: '13px' }}>{L('Selected Plan', 'الباقة المختارة')}</span>
-                <span style={{ fontWeight: 'bold', color: 'var(--orange)' }}>{selectedPackage.planName}</span>
+                <span style={{ fontWeight: 'bold', color: 'var(--orange)', fontSize: '13.5px' }}>{selectedPackage.planName}</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                 <span style={{ color: 'var(--t2)', fontSize: '13px' }}>{L('Amount to Pay', 'المبلغ المطلوب')}</span>
-                <span style={{ fontWeight: 'bold', color: 'var(--t1)' }}>{selectedPackage.amount} {selectedPackage.currency}</span>
+                <span style={{ fontWeight: '800', color: 'var(--t1)', fontSize: '15px' }}>{selectedPackage.amount} {selectedPackage.currency}</span>
               </div>
             </div>
 
@@ -1060,40 +1169,56 @@ export default function BillingView() {
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 <div>
-                  <label style={{ fontSize: '12px', fontWeight: 'bold', color: 'var(--t1)', display: 'block', marginBottom: '10px' }}>
+                  <label style={{ fontSize: '12.5px', fontWeight: 'bold', color: 'var(--t1)', display: 'block', marginBottom: '10px' }}>
                     {L('Choose Payment Method', 'اختر وسيلة الدفع')}
                   </label>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: '8px' }}>
+                  <div className={`pay-methods-grid${activeMethods.length === 1 ? ' single' : ''}`}>
                     {activeMethods.map((method) => {
                       const isActive = selectedMethod === method;
                       let label = '';
+                      let subtitle = '';
                       let icon = '';
-                      if (method === 'paymob_card') { label = L('Paymob Card', 'بطاقة بنكية (Paymob)'); icon = '💳'; }
-                      if (method === 'paymob_wallet') { label = L('Mobile Wallet', 'محفظة إلكترونية (Paymob)'); icon = '📲'; }
-                      if (method === 'stripe') { label = L('Stripe Card', 'بطاقة دولية (Stripe)'); icon = '🌍'; }
-                      if (method === 'instapay') { label = L('Instapay', 'انستاباي'); icon = '⚡'; }
-                      if (method === 'vodafoneCash') { label = L('Vodafone Cash', 'فودافون كاش'); icon = '📱'; }
-                      if (method === 'paypal') { label = L('PayPal', 'بايبال'); icon = '🌐'; }
+                      if (method === 'paymob_card') {
+                        label = L('Bank Card', 'بطاقة بنكية');
+                        subtitle = 'Paymob · Visa / MC / Meeza';
+                        icon = '💳';
+                      }
+                      if (method === 'paymob_wallet') {
+                        label = L('Mobile Wallet', 'محفظة إلكترونية');
+                        subtitle = 'Paymob · Vodafone / Orange';
+                        icon = '📲';
+                      }
+                      if (method === 'stripe') {
+                        label = L('International Card', 'بطاقة دولية');
+                        subtitle = 'Stripe';
+                        icon = '🌍';
+                      }
+                      if (method === 'instapay') {
+                        label = L('Instapay', 'انستاباي');
+                        subtitle = L('Manual Transfer', 'تحويل فوري');
+                        icon = '⚡';
+                      }
+                      if (method === 'vodafoneCash') {
+                        label = L('Vodafone Cash', 'فودافون كاش');
+                        subtitle = L('Manual Transfer', 'تحويل يدوي');
+                        icon = '📱';
+                      }
+                      if (method === 'paypal') {
+                        label = L('PayPal', 'بايبال');
+                        subtitle = L('Manual Transfer', 'تحويل بايبال');
+                        icon = '🌐';
+                      }
 
                       return (
                         <button
                           key={method}
                           type="button"
                           onClick={() => setSelectedMethod(method)}
-                          className={`btn ${isActive ? 'btn-prime' : 'btn-ghost'}`}
-                          style={{
-                            padding: '12px 6px',
-                            fontSize: '11.5px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            gap: '6px',
-                            justifyContent: 'center',
-                            borderRadius: '10px'
-                          }}
+                          className={`btn pay-method-tile ${isActive ? 'btn-prime' : 'btn-ghost'}`}
                         >
-                          <span style={{ fontSize: '20px' }}>{icon}</span>
-                          <span>{label}</span>
+                          <span style={{ fontSize: '20px', lineHeight: 1 }}>{icon}</span>
+                          <span className="pay-method-title">{label}</span>
+                          {subtitle && <span className="pay-method-sub">{subtitle}</span>}
                         </button>
                       );
                     })}
