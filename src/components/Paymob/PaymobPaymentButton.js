@@ -74,10 +74,15 @@ export default function PaymobPaymentButton({
         className={className}
         style={{
           width: '100%',
+          minHeight: '46px',
+          height: 'auto',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           gap: '8px',
+          whiteSpace: 'normal',
+          textAlign: 'center',
+          lineHeight: 1.4,
           cursor: loading || disabled ? 'not-allowed' : 'pointer',
           opacity: loading || disabled ? 0.7 : 1,
           ...style
