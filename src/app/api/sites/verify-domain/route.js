@@ -1,31 +1,99 @@
 import { NextResponse } from 'next/server';
 import { promises as dns } from 'dns';
+import fs from 'node:fs';
+import path from 'node:path';
 import { normalizeHost } from '@/lib/sites/publicSite';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const EXPECTED_A_IPS = [
-  process.env.SITES_A_RECORD_IP,
-  process.env.NEXT_PUBLIC_SITES_A_RECORD_IP,
-  '76.76.21.21',
-  '216.150.1.1'
-].filter(Boolean);
+const VALID_HOSTNAME_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
-function expectedTargets() {
-  const raw = [
-    process.env.NEXT_PUBLIC_SITES_CNAME,
-    process.env.SITES_CNAME_TARGET,
-    'cname.vercel-dns.com'
-  ].filter(Boolean);
-  return raw.map((item) => normalizeHost(item));
+function isVercelManagedMode() {
+  return Boolean(process.env.VERCEL_TOKEN && process.env.VERCEL_PROJECT_ID);
 }
 
-function recordMatches(value, targets) {
+function getExpectedAIps() {
+  const customIps = [
+    process.env.SITES_A_RECORD_IP,
+    process.env.NEXT_PUBLIC_SITES_A_RECORD_IP
+  ].filter(Boolean);
+  const includeLegacyVercel = isVercelManagedMode() || customIps.length === 0;
+  const list = includeLegacyVercel
+    ? [...customIps, '76.76.21.21', '216.150.1.1']
+    : customIps;
+  return Array.from(new Set(list));
+}
+
+function expectedTargets() {
+  const customTargets = [
+    process.env.NEXT_PUBLIC_SITES_CNAME,
+    process.env.SITES_CNAME_TARGET
+  ].filter(Boolean);
+  const includeLegacyVercel = isVercelManagedMode() || customTargets.length === 0;
+  const raw = includeLegacyVercel
+    ? [...customTargets, 'cname.vercel-dns.com']
+    : customTargets;
+  return Array.from(new Set(raw.map((item) => normalizeHost(item)).filter(Boolean)));
+}
+
+function recordMatches(value, targets, allowVercelCname) {
   const host = normalizeHost(value);
   if (!host) return false;
-  if (host.includes('vercel-dns.com')) return true;
+  if (allowVercelCname && host.includes('vercel-dns.com')) return true;
   return targets.some((target) => host === target || host.endsWith(`.${target}`));
+}
+
+function getSiblingHost(host) {
+  const clean = normalizeHost(host);
+  const parts = clean.split('.').filter(Boolean);
+  if (parts.length === 2) return `www.${clean}`;
+  if (parts.length === 3 && parts[0] === 'www') return parts.slice(1).join('.');
+  return '';
+}
+
+function isSslReady(host) {
+  const clean = normalizeHost(host);
+  if (!clean || !VALID_HOSTNAME_RE.test(clean)) return false;
+  const certsDir = process.env.SSL_CERTS_DIR || '/etc/upklick-domains-ssl';
+  try {
+    return fs.existsSync(path.join(certsDir, clean, 'fullchain.pem'));
+  } catch {
+    return false;
+  }
+}
+
+async function queueSslProvision(host, expectedIps) {
+  const queueDir = process.env.SSL_QUEUE_DIR;
+  if (!queueDir) {
+    return { queued: false, domains: [], reason: 'SSL_QUEUE_DIR not configured' };
+  }
+  const queuedDomains = [];
+  try {
+    fs.mkdirSync(queueDir, { recursive: true });
+    const clean = normalizeHost(host);
+    if (VALID_HOSTNAME_RE.test(clean)) {
+      fs.writeFileSync(path.join(queueDir, clean), `${new Date().toISOString()}\n`, 'utf8');
+      queuedDomains.push(clean);
+    }
+
+    const sibling = getSiblingHost(clean);
+    if (sibling && VALID_HOSTNAME_RE.test(sibling)) {
+      try {
+        const siblingIps = await dns.resolve4(sibling);
+        if (siblingIps.some((ip) => expectedIps.includes(ip))) {
+          fs.writeFileSync(path.join(queueDir, sibling), `${new Date().toISOString()}\n`, 'utf8');
+          queuedDomains.push(sibling);
+        }
+      } catch {
+        // sibling DNS not pointing here yet; skip
+      }
+    }
+    return { queued: queuedDomains.length > 0, domains: queuedDomains };
+  } catch (err) {
+    console.warn('[verify-domain] Could not queue SSL provision:', err.message);
+    return { queued: false, domains: queuedDomains, error: err.message };
+  }
 }
 
 function getVercelQuery() {
@@ -179,7 +247,10 @@ export async function POST(req) {
       return NextResponse.json({ error: 'Enter a valid domain like www.yourbrand.com or yourbrand.com' }, { status: 400 });
     }
 
+    const vercelManaged = isVercelManagedMode();
+    const expectedIps = getExpectedAIps();
     const targets = expectedTargets();
+    const allowVercelCname = vercelManaged || !(process.env.NEXT_PUBLIC_SITES_CNAME || process.env.SITES_CNAME_TARGET);
     let cnames = [];
     let aRecords = [];
 
@@ -195,15 +266,16 @@ export async function POST(req) {
       aRecords = [];
     }
 
-    const cnameMatched = cnames.some((value) => recordMatches(value, targets));
-    const aRecordMatched = aRecords.some((ip) => EXPECTED_A_IPS.includes(ip));
-    const conflictingARecords = aRecords.filter((ip) => !EXPECTED_A_IPS.includes(ip));
+    const cnameMatched = cnames.some((value) => recordMatches(value, targets, allowVercelCname));
+    const aRecordMatched = aRecords.some((ip) => expectedIps.includes(ip));
+    const conflictingARecords = aRecords.filter((ip) => !expectedIps.includes(ip));
     const matched = cnameMatched || (aRecordMatched && conflictingARecords.length === 0);
     const matchedType = cnameMatched ? 'cname' : (aRecordMatched ? 'a' : null);
 
-    // Auto-provision on Vercel
+    // Auto-provision on Vercel (only when Vercel env vars are configured) or queue VPS SSL
     let vercel = null;
-    if (process.env.VERCEL_TOKEN && process.env.VERCEL_PROJECT_ID) {
+    let sslQueue = { queued: false, domains: [] };
+    if (vercelManaged) {
       vercel = await addDomainToVercel(host);
       // If apex domain without www, also register www on Vercel
       const parts = host.split('.');
@@ -213,8 +285,12 @@ export async function POST(req) {
         await addDomainToVercel(parts.slice(1).join('.')).catch(() => {});
       }
     } else {
-      vercel = { configured: false, reason: 'VERCEL_TOKEN and VERCEL_PROJECT_ID not set in env' };
+      vercel = { configured: false, mode: 'vps-standalone' };
+      if (matched) {
+        sslQueue = await queueSslProvision(host, expectedIps);
+      }
     }
+    const sslReady = isSslReady(host);
 
     // Auto-authorize in Firebase Authentication (OAuth / Redirect Domains)
     const firebaseAuth = await addDomainToFirebaseAuth(host);
@@ -228,8 +304,12 @@ export async function POST(req) {
       aRecords,
       conflictingARecords,
       targets,
-      expectedIps: EXPECTED_A_IPS,
+      expectedIps,
       vercel,
+      ssl: {
+        ready: sslReady,
+        queued: sslQueue
+      },
       firebaseAuth
     });
   } catch (err) {
