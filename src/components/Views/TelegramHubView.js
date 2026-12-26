@@ -628,7 +628,9 @@ Do NOT include any markdown, markdown code blocks, backticks, or extra text. Out
 
   const handleSaveDiagToken = async (newTokenValue) => {
     const newToken = newTokenValue.trim();
-    const webhookUrl = 'https://upklick-eight.vercel.app/api/telegram/webhook';
+    const webhookUrl = (typeof window !== 'undefined' && window.location?.origin)
+      ? `${window.location.origin}/api/telegram/webhook`
+      : 'https://platform.upklick.net/api/telegram/webhook';
     setSaveTokenLoading(true);
     
     if (newToken) {

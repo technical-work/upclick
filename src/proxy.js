@@ -33,7 +33,7 @@ function isPlatformHost(host) {
 }
 
 export function proxy(request) {
-  const host = hostnameOf(request.headers.get('host'));
+  const host = hostnameOf(request.headers.get('x-forwarded-host') || request.headers.get('host'));
   const rawPathname = request.nextUrl.pathname || '/';
   const lowerPath = rawPathname.toLowerCase().replace(/\/+$/, '') || '/';
 
